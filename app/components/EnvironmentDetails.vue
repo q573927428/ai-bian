@@ -11,7 +11,7 @@
       </div>
       <div class="detail-meta">
         <span>{{ scopeLabel }} · 同类样本 {{ summary?.selectedCount ?? context?.marketScope?.selectedCount ?? 0 }} 个</span>
-        <span v-if="summary">{{ updatedAt }} 更新 · 北京时间{{ expired ? '（数据已过期）' : '' }}</span>
+        <span v-if="summary">{{ updatedAt }} 更新{{ expired ? '（数据已过期）' : '' }}</span>
       </div>
     </header>
 

@@ -120,6 +120,10 @@
         @close="orderTooltipVisible = false"
       />
     </div>
+    <!-- 首页盘口打开时自动留出独立底栏，不覆盖副图或价格时间轴。 -->
+    <div v-if="indicator && orderBookEnabled && !timeline && !overlayHistoricalOrder" ref="battleDock" class="battle-dock">
+      <EnvironmentBattlefield :key="displaySymbol" :symbol="displaySymbol" />
+    </div>
   </div>
   </Teleport>
   <PasswordDialog v-model="showScanPasswordDialog" @success="unlockScanMarkers" />
@@ -135,6 +139,7 @@ import type { PriceData } from '../../../types/websocket'
 
 // 导入子组件
 import KLineChartControls from './KLineChartControls.vue'
+import EnvironmentBattlefield from '../EnvironmentBattlefield.vue'
 import RealtimeTimeline from './RealtimeTimeline.vue'
 import KLineChartCanvas from './KLineChartCanvas.vue'
 import KLineTooltip from './KLineTooltip.vue'
@@ -151,6 +156,7 @@ import { usePageUnlock } from '../../composables/usePageUnlock'
 const chartCanvasRef = ref<InstanceType<typeof KLineChartCanvas> | null>(null)
 const simpleContainerRef = ref<HTMLElement | null>(null)
 const controlsWrapperRef = ref<HTMLElement | null>(null)
+const battleDock = ref<HTMLElement | null>(null)
 
 // 导入工具函数
 import { alignToKlineTime, formatTime, getTimeframeSeconds } from './utils/kline-formatters'
@@ -710,7 +716,7 @@ const updateChartHeight = () => {
   if (!isExpanded.value && controlsHeight > 0) emit('toolbar-height-change', controlsHeight)
   if (props.indicator && container) {
     // 指标按钮悬浮在副图内，不再挤占主副图共用的画布高度。
-    chartHeight.value = Math.max(1, container.clientHeight - controlsHeight)
+    chartHeight.value = Math.max(1, container.clientHeight - controlsHeight - (battleDock.value?.offsetHeight ?? 0))
     return
   }
   if (!isExpanded.value) {
@@ -723,6 +729,7 @@ const updateChartHeight = () => {
 
 // 页面调整高度参数时同步画布；展开状态仍由视口高度决定。
 watch(() => props.height, updateChartHeight)
+watch(battleDock, updateChartHeight, { flush: 'post' })
 
 const handleWindowResize = () => {
   updateChartHeight()
@@ -1371,6 +1378,7 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
+.battle-dock { flex: 0 0 auto; height: clamp(105px, 15vh, 150px); }
 .chart-container {
   position: relative;
 }

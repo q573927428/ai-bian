@@ -20,6 +20,7 @@
 import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue'
 import type { IChartApi, ISeriesApi } from 'lightweight-charts'
 import type { OrderBookSnapshot } from '../../../types/order-book'
+import { visibleDepth, depthSymbol } from '../../composables/useVisibleDepth'
 
 /** 图层只观察当前盘口；历史复盘禁止叠加今天的挂单。 */
 interface Props {
@@ -70,6 +71,12 @@ let frame = 0
 let lastDraw = 0
 let lastReceipt = 0
 let previous = ''
+const owner = Symbol('chart-depth')
+// 仅发布图层已收到的状态；战场读此镜像不会开启盘口或占用额外连接。
+watch([snapshot, connectionStatus, enabled, () => props.symbol, () => props.historical], () => {
+  if (!mounted || !enabled.value || !props.symbol || props.historical) visibleDepth.delete(owner)
+  else visibleDepth.set(owner, { symbol: depthSymbol(props.symbol), status: connectionStatus.value, book: snapshot.value })
+}, { flush: 'post' })
 
 /** 切换交易对/关闭图层时主动关闭 SSE，服务端随最后一个观察者离开释放连接。 */
 function reconnect() {
@@ -81,6 +88,7 @@ function reconnect() {
   lastReceipt = 0
   connectionStatus.value = 'syncing'
   if (!mounted || !enabled.value || props.historical || !props.symbol) return
+  visibleDepth.set(owner, { symbol: depthSymbol(props.symbol), status: 'syncing', book: null })
   const current = new EventSource(`/api/market/order-book/stream?symbol=${encodeURIComponent(props.symbol)}`)
   source = current
   current.addEventListener('capacity', () => {
@@ -171,7 +179,7 @@ function draw(now: number) {
 
 watch([enabled, () => props.symbol, () => props.historical], reconnect)
 onMounted(() => { mounted = true; reconnect(); frame = requestAnimationFrame(draw) })
-onBeforeUnmount(() => { mounted = false; source?.close(); cancelAnimationFrame(frame) })
+onBeforeUnmount(() => { mounted = false; visibleDepth.delete(owner); source?.close(); cancelAnimationFrame(frame) })
 </script>
 
 <style scoped>
