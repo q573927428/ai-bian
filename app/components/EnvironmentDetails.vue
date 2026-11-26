@@ -48,11 +48,11 @@
         ]">
           <div class="trend-heading"><span class="secondary">{{ item.period }}{{ item.period === mainPeriod ? ' · 主' : '' }}</span><span class="trend-direction" :class="tone(item.direction)">{{ item.direction === '方向分歧' ? '分歧' : item.direction }}</span></div>
           <div class="trend-signals" v-if="item.di && item.macd">
-            <div class="trend-indicator"><span>DI</span><span><b :class="{ 'weakening-mark': item.di === '减弱' }">{{ strengthMark(item.di) }}</b>{{ item.di }}</span></div>
-            <div class="trend-indicator"><span>MACD</span><span><b :class="{ 'weakening-mark': item.macd === '减弱' }">{{ strengthMark(item.macd) }}</b>{{ item.macd }}</span></div>
+            <div class="trend-indicator"><span>DI</span><span :title="item.di"><b :class="{ 'weakening-mark': item.di === '减弱' }">{{ strengthMark(item.di) }}</b>{{ item.di === '持平' ? item.di : '' }}</span></div>
+            <div class="trend-indicator"><span>MACD</span><span :title="item.macd"><b :class="{ 'weakening-mark': item.macd === '减弱' }">{{ strengthMark(item.macd) }}</b>{{ item.macd === '持平' ? item.macd : '' }}</span></div>
           </div>
           <div v-else-if="item.fallback" class="trend-signals trend-status"><span>历史趋势</span><span>{{ item.fallback }}</span></div>
-          <div v-else class="trend-signals"><span>DI</span><span>MACD</span><span class="trend-shared-state">{{ item.direction === '方向分歧' ? '方向不一致' : item.direction === '中性' ? '方向中性' : '等待更新' }}</span></div>
+          <div v-else class="trend-signals"><span>DI</span><span>MACD</span><span class="trend-shared-state">{{ item.direction === '方向分歧' ? '背离' : item.direction === '中性' ? '方向中性' : '等待更新' }}</span></div>
         </div>
       </div>
     </section>
@@ -65,7 +65,7 @@
       </div>
       <div class="table-scroll">
         <table class="breadth-table" aria-label="五周期市场广度及当前交易对涨跌幅">
-          <thead><tr><th scope="col">周期</th><th scope="col">涨</th><th scope="col">跌</th><th scope="col">平</th><th scope="col">上涨占比</th><th scope="col">中位涨跌幅</th><th scope="col">涨跌幅</th><th v-if="hasPeriodRankings" scope="col" title="按当前周期同类资产的ATR归一化表现排名">排名</th><template v-if="!uniformCounts"><th scope="col">有效</th><th scope="col">缺失</th></template></tr></thead>
+          <thead><tr><th scope="col">周期</th><th scope="col">涨</th><th scope="col">跌</th><th scope="col">平</th><th scope="col">上涨占比</th><th scope="col" title="中位涨跌幅">中位</th><th scope="col">涨跌幅</th><th v-if="hasPeriodRankings" scope="col" title="按当前周期同类资产的ATR归一化表现排名">排名</th><template v-if="!uniformCounts"><th scope="col">有效</th><th scope="col">缺失</th></template></tr></thead>
           <tbody><tr v-for="stats in summary.rows" :key="stats.period" :class="{ 'is-main': stats.period === breadthPeriod }">
             <th scope="row">{{ stats.period }}<span class="secondary" v-if="stats.period === breadthPeriod"> · 主</span></th>
             <td class="positive">{{ stats.upCount }}</td><td class="negative">{{ stats.downCount }}</td><td>{{ stats.flatCount }}</td>
