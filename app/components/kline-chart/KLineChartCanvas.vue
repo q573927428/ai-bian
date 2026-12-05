@@ -2,22 +2,21 @@
   <div ref="chartWrapper" class="chart-wrapper" :class="{ 'chart-wrapper-linked': indicators }">
     <div ref="chartContainer" class="kline-chart" :title="pinnedCrosshair ? '光标已锁定，再次点击图表解除锁定' : '点击图表锁定光标，再次点击解除锁定'"></div>
     <template v-if="indicators">
-      <div v-for="(indicator, index) in indicatorOverlayRows" :key="index"
-        class="indicator-controls-overlay" :style="indicatorOverlayStyle(indicator)"
-        v-show="index === 0 || (indicator && indicatorPaneTops[indicator] !== undefined)">
-        <slot v-if="index === 0" name="indicator-controls" />
-        <template v-if="indicator && indicatorPaneTops[indicator] !== undefined">
-          <span class="indicator-pane-label">{{ indicator }}</span>
-          <div v-if="indicator === 'DMI'" class="dmi-legend" role="group" aria-label="DMI 曲线">
-            <button
-              v-for="line in KLINE_DMI_LINES" :key="line.label" type="button"
-              :aria-pressed="!hiddenDmiLines.has(line.label)" @click="toggleDmiLine(line.label)"
-            >
-              <span class="dmi-legend-swatch" :style="{ backgroundColor: line.color, height: `${line.lineWidth}px` }" aria-hidden="true"></span>
-              {{ line.label }}
-            </button>
-          </div>
-        </template>
+      <div v-for="indicator in indicators" v-show="indicatorPaneTops[indicator] !== undefined" :key="indicator"
+        class="indicator-pane-overlay" :style="{ top: `${(indicatorPaneTops[indicator] ?? 0) + 6}px` }">
+        <span class="indicator-pane-label">{{ indicator }}</span>
+        <div v-if="indicator === 'DMI'" class="dmi-legend" role="group" aria-label="DMI 曲线">
+          <button
+            v-for="line in KLINE_DMI_LINES" :key="line.label" type="button"
+            :aria-pressed="!hiddenDmiLines.has(line.label)" @click="toggleDmiLine(line.label)"
+          >
+            <span class="dmi-legend-swatch" :style="{ backgroundColor: line.color, height: `${line.lineWidth}px` }" aria-hidden="true"></span>
+            {{ line.label }}
+          </button>
+        </div>
+      </div>
+      <div v-if="$slots['indicator-controls']" class="indicator-controls-overlay" :style="{ bottom: `${timeAxisHeight + 5}px` }">
+        <slot name="indicator-controls" />
       </div>
     </template>
     <SupportResistanceOverlay :enabled="supportResistanceEnabled" :symbol="symbol" :timeframe="timeframe" :klines="klineData" :loading="loading || !!error" :historical-order="historicalOrder" :get-chart="() => chart" :get-series="() => candlestickSeries" />
@@ -301,8 +300,7 @@ let indicatorPanes: ReturnType<typeof createIndicatorPanes> | undefined
 let indicatorResizeObserver: ResizeObserver | undefined
 let indicatorLayoutFrame: number | undefined
 const indicatorPaneTops = ref<Partial<Record<KlineIndicator, number>>>({})
-// 始终保留第一行的选择器，取消最后一项后仍可重新选中指标。
-const indicatorOverlayRows = computed(() => props.indicators?.length ? props.indicators : [null])
+const timeAxisHeight = ref(27)
 const hiddenDmiLines = ref<ReadonlySet<KlineDmiLine>>(new Set())
 let markersApi: any = null
 // 保存时间和价格，使锁定位置不随鼠标移动或离开图表而改变。
@@ -764,6 +762,15 @@ const initChart = () => {
   }
   
   chart = createChart(chartContainer.value, chartOptions)
+  if (props.indicators) {
+    // 按实际时间轴高度定位按钮，取消全部副图后也仍可操作。
+    const timeScale = chart.timeScale()
+    const syncTimeAxisHeight = (_width: number, height: number) => {
+      timeAxisHeight.value = height
+    }
+    timeAxisHeight.value = timeScale.height()
+    timeScale.subscribeSizeChange(syncTimeAxisHeight)
+  }
   
   // 获取当前价格格式
   const currentPriceFormat = priceFormat.value
@@ -913,12 +920,6 @@ function clearIndicatorLayout() {
   indicatorResizeObserver?.disconnect()
   indicatorResizeObserver = undefined
   indicatorPaneTops.value = {}
-}
-
-/** 未选指标时把选择器放在时间轴上方，而非保留空副图。 */
-function indicatorOverlayStyle(indicator: KlineIndicator | null) {
-  const top = indicator === null ? undefined : indicatorPaneTops.value[indicator]
-  return top === undefined ? { bottom: '32px' } : { top: `${top + 6}px` }
 }
 
 /** 图例状态保留在画布组件中，切换指标或重建图表时沿用。 */
@@ -1560,16 +1561,26 @@ defineExpose({
   overflow: hidden;
 }
 
-.indicator-controls-overlay {
+.indicator-controls-overlay,
+.indicator-pane-overlay {
   position: absolute;
-  left: 8px;
   z-index: 4;
-  max-width: calc(100% - 58px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
   pointer-events: none;
+}
+
+.indicator-controls-overlay {
+  /* 留出左下角 TradingView 标识和右侧价格刻度的空间。 */
+  left: 49px;
+  right: 50px;
+}
+
+.indicator-pane-overlay {
+  left: 8px;
+  max-width: calc(100% - 58px);
 }
 
 .indicator-controls-overlay :deep(.indicator-buttons),
