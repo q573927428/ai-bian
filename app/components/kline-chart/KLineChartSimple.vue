@@ -1,6 +1,6 @@
 <template>
   <Teleport to="body" :disabled="!isExpanded">
-  <div ref="simpleContainerRef" class="kline-chart-simple-container" :class="{ 'timeline-active': timeline, 'chart-expanded': isExpanded, 'chart-linked': indicator }">
+  <div ref="simpleContainerRef" class="kline-chart-simple-container" :class="{ 'timeline-active': timeline, 'chart-expanded': isExpanded, 'chart-linked': indicators }">
     <!-- 图表控制栏 -->
     <div ref="controlsWrapperRef" class="chart-controls-wrapper">
       <KLineChartControls
@@ -22,7 +22,7 @@
         :scan-time-range="scanTimeRange"
         :scan-range-bounds="scanRangeBounds"
         :ema-periods="selectedEmaPeriods"
-        :linked-indicators="!!indicator"
+        :linked-indicators="!!indicators"
         :expanded="isExpanded"
         v-model:volume-profile-enabled="volumeProfileEnabled"
         v-model:order-book-enabled="orderBookEnabled"
@@ -69,7 +69,7 @@
         :show-ema-lines="showEMALines"
         :ema-periods="selectedEmaPeriods"
         :height="chartHeight"
-        :indicator="indicator"
+        :indicators="indicators"
         @tooltip-update="handleTooltipUpdate"
         @order-click="handleOrderClick"
         @scan-click="handleScanClick"
@@ -121,7 +121,7 @@
       />
     </div>
     <!-- 首页盘口打开时自动留出独立底栏，不覆盖副图或价格时间轴。 -->
-    <div v-if="indicator && orderBookEnabled && !timeline && !overlayHistoricalOrder" ref="battleDock" class="battle-dock">
+    <div v-if="indicators && orderBookEnabled && !timeline && !overlayHistoricalOrder" ref="battleDock" class="battle-dock">
       <EnvironmentBattlefield :key="displaySymbol" :symbol="displaySymbol" />
     </div>
   </div>
@@ -204,7 +204,8 @@ interface Props {
   /** 常规画布高度，允许订单复盘页独立调整，不影响首页布局与全屏尺寸。 */
   height?: number
   /** 首页在主图的共享时间轴中挂载副图。 */
-  indicator?: KlineIndicator
+  /** 提供数组即使用首页联动布局；空数组只隐藏副图，不切换布局。 */
+  indicators?: readonly KlineIndicator[]
   /** 首页行情摘要；复盘不传入，继续使用原交易对徽章。 */
   marketQuote?: PriceData | null
   /** 价格卡片弹窗优先处理 Esc，关闭后保留图表的展开状态。 */
@@ -714,7 +715,7 @@ const updateChartHeight = () => {
   const controlsHeight = controlsWrapperRef.value?.offsetHeight ?? 0
   // 展开图表后工具栏宽度变化，保留首页原布局高度，避免退回时右栏跳动。
   if (!isExpanded.value && controlsHeight > 0) emit('toolbar-height-change', controlsHeight)
-  if (props.indicator && container) {
+  if (props.indicators && container) {
     // 指标按钮悬浮在副图内，不再挤占主副图共用的画布高度。
     chartHeight.value = Math.max(1, container.clientHeight - controlsHeight - (battleDock.value?.offsetHeight ?? 0))
     return
@@ -1312,7 +1313,7 @@ onMounted(() => {
   // 如果配置已经加载完成，直接加载数据；否则等待配置加载
   if (botStore.config || props.historicalOrder) {
     // 首页等完整配置后才挂载主图；随后到达的共享配置响应无需重发首屏行情。
-    if (props.indicator && botStore.botConfig) hasInitialized = true
+    if (props.indicators && botStore.botConfig) hasInitialized = true
     // 配置已加载，设置正确的初始周期并加载数据
     selectedTimeframe.value = computedTimeframe.value
     loadKLineData()

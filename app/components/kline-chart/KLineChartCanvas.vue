@@ -1,18 +1,25 @@
 <template>
-  <div ref="chartWrapper" class="chart-wrapper" :class="{ 'chart-wrapper-linked': indicator }">
+  <div ref="chartWrapper" class="chart-wrapper" :class="{ 'chart-wrapper-linked': indicators }">
     <div ref="chartContainer" class="kline-chart" :title="pinnedCrosshair ? '光标已锁定，再次点击图表解除锁定' : '点击图表锁定光标，再次点击解除锁定'"></div>
-    <div v-if="indicatorPaneTop !== null && ($slots['indicator-controls'] || indicator === 'DMI')" class="indicator-controls-overlay" :style="{ top: `${indicatorPaneTop + 6}px` }">
-      <slot name="indicator-controls" />
-      <div v-if="indicator === 'DMI'" class="dmi-legend" role="group" aria-label="DMI 曲线">
-        <button
-          v-for="line in KLINE_DMI_LINES" :key="line.label" type="button"
-          :aria-pressed="!hiddenDmiLines.has(line.label)" @click="toggleDmiLine(line.label)"
-        >
-          <span class="dmi-legend-swatch" :style="{ backgroundColor: line.color, height: `${line.lineWidth}px` }" aria-hidden="true"></span>
-          {{ line.label }}
-        </button>
+    <template v-if="indicators">
+      <div v-for="(indicator, index) in indicatorOverlayRows" :key="index"
+        class="indicator-controls-overlay" :style="indicatorOverlayStyle(indicator)"
+        v-show="index === 0 || (indicator && indicatorPaneTops[indicator] !== undefined)">
+        <slot v-if="index === 0" name="indicator-controls" />
+        <template v-if="indicator && indicatorPaneTops[indicator] !== undefined">
+          <span class="indicator-pane-label">{{ indicator }}</span>
+          <div v-if="indicator === 'DMI'" class="dmi-legend" role="group" aria-label="DMI 曲线">
+            <button
+              v-for="line in KLINE_DMI_LINES" :key="line.label" type="button"
+              :aria-pressed="!hiddenDmiLines.has(line.label)" @click="toggleDmiLine(line.label)"
+            >
+              <span class="dmi-legend-swatch" :style="{ backgroundColor: line.color, height: `${line.lineWidth}px` }" aria-hidden="true"></span>
+              {{ line.label }}
+            </button>
+          </div>
+        </template>
       </div>
-    </div>
+    </template>
     <SupportResistanceOverlay :enabled="supportResistanceEnabled" :symbol="symbol" :timeframe="timeframe" :klines="klineData" :loading="loading || !!error" :historical-order="historicalOrder" :get-chart="() => chart" :get-series="() => candlestickSeries" />
     <PositionRiskOverlay :enabled="positionRiskEnabled" :symbol="symbol" :historical-order="historicalOrder" :klines="klineData" :loading="loading || !!error" :get-container="getChartWrapper" :get-chart="() => chart" :get-series="() => candlestickSeries" />
     <OrderBookOverlay :enabled="orderBookEnabled" :symbol="symbol" :historical="!!historicalOrder" :loading="loading || !!error" :get-chart="() => chart" :get-series="() => candlestickSeries" />
@@ -70,11 +77,12 @@ import { calculateErChartMetricsSeries } from '../../utils/er-chart-series'
 import { prepareCandlestickData, prepareVolumeData, getChartOptions, getPricePrecision, VOLUME_UP_COLOR, VOLUME_DOWN_COLOR } from './utils/kline-helpers'
 import { useBotStore } from '../../stores/bot'
 import { KLINE_DMI_LINES, KLINE_WORKSPACE_PERIODS, type KlineDmiLine, type KlineIndicator } from '../../utils/kline-indicators'
-import { createIndicatorPane } from './utils/indicator-pane'
+import { createIndicatorPanes } from './utils/indicator-pane'
 
 /** 主图画布及可选副图的行情、显示和交易标记配置。 */
 interface Props {
-  indicator?: KlineIndicator
+  /** 首页指标列表；未提供时保留复盘图表的原有布局。 */
+  indicators?: readonly KlineIndicator[]
   historicalOrder?: TradeHistory | null
   klineData: SimpleKLineData[]
   tradeHistory?: TradeHistory[]
@@ -289,9 +297,12 @@ let candlestickSeries: any = null
 let volumeSeries: any = null
 let emaSeries: any[] = []
 let resizeObserver: ResizeObserver | null = null
-let indicatorPane: ReturnType<typeof createIndicatorPane> | undefined
+let indicatorPanes: ReturnType<typeof createIndicatorPanes> | undefined
 let indicatorResizeObserver: ResizeObserver | undefined
-const indicatorPaneTop = ref<number | null>(null)
+let indicatorLayoutFrame: number | undefined
+const indicatorPaneTops = ref<Partial<Record<KlineIndicator, number>>>({})
+// 始终保留第一行的选择器，取消最后一项后仍可重新选中指标。
+const indicatorOverlayRows = computed(() => props.indicators?.length ? props.indicators : [null])
 const hiddenDmiLines = ref<ReadonlySet<KlineDmiLine>>(new Set())
 let markersApi: any = null
 // 保存时间和价格，使锁定位置不随鼠标移动或离开图表而改变。
@@ -693,7 +704,7 @@ const handleCrosshairMove = (param: any) => {
     restorePinnedCrosshair()
     return
   }
-  if (param.paneIndex === 1 || typeof param.time !== 'number') return
+  if ((param.paneIndex ?? 0) > 0 || typeof param.time !== 'number') return
   const kline = findKlineByTime(props.klineData, param.time)
   if (kline) emitTooltipUpdate(kline)
 }
@@ -701,7 +712,7 @@ const handleCrosshairMove = (param: any) => {
 /** 首页给最新 K 线和右侧价格轴之间多留一些空间，订单复盘沿用原设置。 */
 function getCanvasOptions() {
   const options = getChartOptions(props.theme)
-  if (props.indicator) options.timeScale.rightOffset = 38
+  if (props.indicators) options.timeScale.rightOffset = 30
   return options
 }
 
@@ -736,6 +747,8 @@ const initChart = () => {
   
   // 清理现有图表
   if (chart) {
+    clearIndicatorLayout()
+    resizeObserver?.disconnect()
     try {
       chart.remove()
     } catch (error) {
@@ -821,31 +834,15 @@ const initChart = () => {
   
   resizeObserver.observe(chartContainer.value)
 
-  if (props.indicator) {
-    const linkedPane = createIndicatorPane(chart, hiddenDmiLines.value)
-    indicatorPane = linkedPane
-    // Lightweight Charts 首次绘制后才会生成新分区对应的 DOM。
-    requestAnimationFrame(() => {
-      if (indicatorPane !== linkedPane) return
-      const element = linkedPane.pane.getHTMLElement()
-      const chartElement = chartContainer.value
-      if (!element || !chartElement) return
-      /** 直接读取副图位置，拖动分隔线或放大图表时，按钮仍贴在副图上沿。 */
-      const syncIndicatorBounds = () => {
-        indicatorPaneTop.value = element.getBoundingClientRect().top - chartElement.getBoundingClientRect().top
-      }
-      syncIndicatorBounds()
-      indicatorResizeObserver = new ResizeObserver(syncIndicatorBounds)
-      indicatorResizeObserver.observe(element)
-    })
-  }
+  indicatorPanes = props.indicators ? createIndicatorPanes(chart, hiddenDmiLines.value) : undefined
   
   // 监听鼠标移动事件
   chart.subscribeCrosshairMove(handleCrosshairMove)
   
   // 监听点击事件 —— 点击K线时处理订单详情
   chart.subscribeClick((param: any) => {
-    if (param.paneIndex === 1) return
+    // 副图使用各自的价格轴，不能把点击坐标解释为主图价格或订单操作。
+    if ((param.paneIndex ?? 0) > 0) return
     toggleCrosshairLock(param)
     if (!param.point || !param.time) return
     
@@ -871,13 +868,57 @@ const initChart = () => {
   
   // 更新图表数据
   updateChart()
-  updateIndicatorPane()
+  updateIndicatorPanes()
 }
 
 /** 副图复用当前有效行情，包括加载更早历史和共享价格产生的盘中更新。 */
-function updateIndicatorPane() {
+function updateIndicatorPanes() {
   const period = KLINE_WORKSPACE_PERIODS.find(value => value === props.timeframe)
-  if (period && props.indicator) indicatorPane?.update(props.indicator, props.klineData, period)
+  if (period && props.indicators && indicatorPanes?.update(props.indicators, props.klineData, period)) {
+    observeIndicatorLayout()
+  }
+}
+
+/** 等待图表创建分区 DOM；观察主图与各副图，避免上方分区缩放时下方图例错位。 */
+function observeIndicatorLayout() {
+  clearIndicatorLayout()
+  if (!indicatorPanes?.panes.size) return
+  indicatorLayoutFrame = requestAnimationFrame(() => {
+    indicatorLayoutFrame = undefined
+    const chartElement = chartContainer.value
+    if (!chart || !chartElement || !indicatorPanes) return
+    const elements = Array.from(indicatorPanes.panes, ([indicator, { pane }]) => [indicator, pane.getHTMLElement()] as const)
+    const syncBounds = () => {
+      const chartTop = chartElement.getBoundingClientRect().top
+      const tops: Partial<Record<KlineIndicator, number>> = {}
+      for (const [indicator, element] of elements) {
+        if (element) tops[indicator] = element.getBoundingClientRect().top - chartTop
+      }
+      indicatorPaneTops.value = tops
+    }
+    syncBounds()
+    indicatorResizeObserver = new ResizeObserver(syncBounds)
+    const main = chart.panes()[0]?.getHTMLElement()
+    if (main) indicatorResizeObserver.observe(main)
+    for (const [, element] of elements) {
+      if (element) indicatorResizeObserver.observe(element)
+    }
+  })
+}
+
+/** 分区增删和整图销毁时取消旧布局回调，避免读取已移除的 DOM。 */
+function clearIndicatorLayout() {
+  if (indicatorLayoutFrame !== undefined) cancelAnimationFrame(indicatorLayoutFrame)
+  indicatorLayoutFrame = undefined
+  indicatorResizeObserver?.disconnect()
+  indicatorResizeObserver = undefined
+  indicatorPaneTops.value = {}
+}
+
+/** 未选指标时把选择器放在时间轴上方，而非保留空副图。 */
+function indicatorOverlayStyle(indicator: KlineIndicator | null) {
+  const top = indicator === null ? undefined : indicatorPaneTops.value[indicator]
+  return top === undefined ? { bottom: '32px' } : { top: `${top + 6}px` }
 }
 
 /** 图例状态保留在画布组件中，切换指标或重建图表时沿用。 */
@@ -885,7 +926,7 @@ function toggleDmiLine(line: KlineDmiLine) {
   const hidden = new Set(hiddenDmiLines.value)
   if (!hidden.delete(line)) hidden.add(line)
   hiddenDmiLines.value = hidden
-  indicatorPane?.setHiddenDmiLines(hidden)
+  indicatorPanes?.setHiddenDmiLines(hidden)
 }
 
 // 根据时间查找K线数据
@@ -1312,7 +1353,7 @@ watch(() => props.klineData, (newData, oldData) => {
   if (newData !== oldData) updateChart(true)
 }, { deep: true })
 
-watch(() => props.indicator ? [props.indicator, props.klineData, props.timeframe] : undefined, updateIndicatorPane, { deep: true })
+watch(() => props.indicators ? [props.indicators, props.klineData, props.timeframe] : undefined, updateIndicatorPanes, { deep: true })
 
 // 监听主题变化
 watch(() => props.theme, () => {
@@ -1396,10 +1437,8 @@ onMounted(() => {
 // 清理图表资源
 const cleanupChart = () => {
   pinnedCrosshair.value = null
-  indicatorResizeObserver?.disconnect()
-  indicatorResizeObserver = undefined
-  indicatorPane = undefined
-  indicatorPaneTop.value = null
+  clearIndicatorLayout()
+  indicatorPanes = undefined
   
   // 停止所有可能的动画或更新
   if (chart) {
@@ -1530,6 +1569,20 @@ defineExpose({
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
+  pointer-events: none;
+}
+
+.indicator-controls-overlay :deep(.indicator-buttons),
+.dmi-legend {
+  pointer-events: auto;
+}
+
+.indicator-pane-label {
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-card) 82%, transparent);
+  color: var(--text-primary);
+  font-size: 11px;
 }
 
 .dmi-legend {

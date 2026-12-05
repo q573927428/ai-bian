@@ -1,10 +1,13 @@
 // ==================== K 线工作台副图测试 ====================
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { DEFAULT_KLINE_INDICATOR, KLINE_INDICATORS, KLINE_WORKSPACE_PERIODS, getKlineIndicatorSeries } from '../app/utils/kline-indicators.ts'
+import {
+  DEFAULT_KLINE_INDICATORS, KLINE_INDICATORS, KLINE_WORKSPACE_PERIODS, MAX_KLINE_INDICATORS,
+  getKlineIndicatorSeries, toggleKlineIndicator
+} from '../app/utils/kline-indicators.ts'
 import { calculateAdxChartSeries } from '../app/utils/adx-chart-series.ts'
 import { calculateErChartSeries } from '../app/utils/er-chart-series.ts'
-import { createIndicatorPane } from '../app/components/kline-chart/utils/indicator-pane.ts'
+import { createIndicatorPane, createIndicatorPanes } from '../app/components/kline-chart/utils/indicator-pane.ts'
 import { alignToKlineTime } from '../app/components/kline-chart/utils/kline-formatters.ts'
 
 const step = 900
@@ -15,8 +18,8 @@ const bars = Array.from({ length: 70 }, (_, i) => {
 })
 const now = (start + 69.5 * step) * 1000
 
-test('默认 MACD，DMI 取代三个独立按钮，所有副图仍与 K 线对齐', () => {
-  assert.equal(DEFAULT_KLINE_INDICATOR, 'MACD')
+test('默认按 DMI、RSI、MACD 排列，所有副图仍与 K 线对齐', () => {
+  assert.deepEqual(DEFAULT_KLINE_INDICATORS, ['DMI', 'RSI', 'MACD'])
   assert.deepEqual(KLINE_INDICATORS, ['CVD', 'DELTA', 'DMI', 'RSI', 'ER20', 'MACD'])
   for (const indicator of KLINE_INDICATORS) {
     for (const series of getKlineIndicatorSeries(indicator, bars, '15m', now)) {
@@ -26,6 +29,78 @@ test('默认 MACD，DMI 取代三个独立按钮，所有副图仍与 K 线对�
   }
   assert.deepEqual(getKlineIndicatorSeries('MACD', bars, '15m').map(({ label, kind }) => [label, kind]),
     [['MACD', 'histogram'], ['DIF', 'line'], ['DEA', 'line']])
+})
+
+test('最多选三个；满额不替换，取消后可以补选，也可以清空', () => {
+  assert.equal(MAX_KLINE_INDICATORS, 3)
+  const defaults = DEFAULT_KLINE_INDICATORS
+  assert.equal(toggleKlineIndicator(defaults, 'CVD'), defaults)
+  const two = toggleKlineIndicator(defaults, 'RSI')
+  assert.deepEqual(two, ['DMI', 'MACD'])
+  assert.deepEqual(toggleKlineIndicator(two, 'CVD'), ['DMI', 'MACD', 'CVD'])
+  const empty = toggleKlineIndicator(toggleKlineIndicator(two, 'DMI'), 'MACD')
+  assert.deepEqual(empty, [])
+  assert.deepEqual(toggleKlineIndicator(empty, 'ER20'), ['ER20'])
+})
+
+test('三个副图各自建轴并同步行情，增删不重建剩余分区', () => {
+  const main = { setStretchFactor() {} }
+  const panes = [main]
+  const chart = {
+    panes: () => panes,
+    addPane(preserve) {
+      assert.equal(preserve, true)
+      const pane = {
+        series: [],
+        paneIndex: () => panes.indexOf(pane),
+        setStretchFactor() {},
+        priceScale: () => ({ applyOptions() {} }),
+        addSeries(_type, options) {
+          const series = {
+            pane, options,
+            setData(data) { this.data = data },
+            update(point) { this.data[this.data.length - 1] = point },
+            applyOptions(patch) { Object.assign(this.options, patch) }
+          }
+          pane.series.push(series)
+          return series
+        }
+      }
+      panes.push(pane)
+      return pane
+    },
+    removeSeries(series) { series.pane.series.splice(series.pane.series.indexOf(series), 1) },
+    removePane(index) {
+      assert.ok(index > 0)
+      assert.equal(panes[index].series.length, 0)
+      panes.splice(index, 1)
+    }
+  }
+  const group = createIndicatorPanes(chart, new Set(['ADX']))
+  assert.equal(group.update(DEFAULT_KLINE_INDICATORS, bars, '15m'), true)
+  const [, dmi, rsi, macd] = panes
+  assert.deepEqual([dmi, rsi, macd].map(pane => pane.series.map(series => series.options.title)),
+    [['ADX', '+DI', '-DI'], ['RSI'], ['MACD', 'DIF', 'DEA']])
+  const liveBars = bars.map(bar => ({ ...bar }))
+  assert.equal(group.update(DEFAULT_KLINE_INDICATORS, liveBars, '15m'), false)
+  liveBars.at(-1).c += 1
+  assert.equal(group.update(DEFAULT_KLINE_INDICATORS, liveBars, '15m'), false)
+  for (const [index, indicator] of DEFAULT_KLINE_INDICATORS.entries()) {
+    const expected = getKlineIndicatorSeries(indicator, liveBars, '15m')
+    panes[index + 1].series.forEach((series, line) => {
+      assert.equal(series.data.at(-1).time, liveBars.at(-1).t)
+      assert.equal(series.data.at(-1).value, expected[line].values.at(-1))
+    })
+  }
+  assert.equal(group.update(['RSI', 'MACD', 'CVD', 'DELTA'], bars, '15m'), true)
+  assert.deepEqual([...group.panes.keys()], ['RSI', 'MACD', 'CVD'])
+  assert.equal(panes[1], rsi)
+  assert.equal(panes[2], macd)
+  assert.equal(panes.length, 4)
+  assert.equal(group.update([], bars, '15m'), true)
+  assert.deepEqual(panes, [main])
+  assert.equal(group.update(['DMI'], bars, '15m'), true)
+  assert.equal(panes[1].series[0].options.visible, false)
 })
 
 test('工作台开放周线，所有副图指标均按实际周线间隔计算', () => {

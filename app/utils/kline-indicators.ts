@@ -17,7 +17,15 @@ export const KLINE_DMI_LINES = [
 ] as const
 export type KlineDmiLine = typeof KLINE_DMI_LINES[number]['label']
 
-export const DEFAULT_KLINE_INDICATOR: KlineIndicator = 'MACD'
+export const MAX_KLINE_INDICATORS = 3
+export const DEFAULT_KLINE_INDICATORS = ['DMI', 'MACD'] as const satisfies readonly KlineIndicator[]
+
+/** 按选中顺序排列副图；满额后必须先取消一项，不自动替换已选指标。 */
+export function toggleKlineIndicator(selected: readonly KlineIndicator[], indicator: KlineIndicator): readonly KlineIndicator[] {
+  if (selected.includes(indicator)) return selected.filter(item => item !== indicator)
+  return selected.length < MAX_KLINE_INDICATORS ? [...selected, indicator] : selected
+}
+
 // 工作台的图表周期跟随行情接口，不扩展交易策略可用周期。
 export const KLINE_WORKSPACE_PERIODS = ['5m', '15m', '1h', '4h', '1d', '1w'] as const satisfies readonly KLineTimeframe[]
 export type KlineWorkspacePeriod = typeof KLINE_WORKSPACE_PERIODS[number]

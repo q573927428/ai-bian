@@ -1,7 +1,7 @@
 // ==================== 共享主图时间轴的指标副图 ====================
 import { HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts'
 import type { SimpleKLineData } from '../../../../types/kline-simple'
-import { getKlineIndicatorSeries, KLINE_DMI_LINES, type KlineDmiLine, type KlineIndicator, type KlineWorkspacePeriod } from '../../../utils/kline-indicators.ts'
+import { getKlineIndicatorSeries, KLINE_DMI_LINES, MAX_KLINE_INDICATORS, type KlineDmiLine, type KlineIndicator, type KlineWorkspacePeriod } from '../../../utils/kline-indicators.ts'
 
 const compactNumber = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
 const indicatorNumber = new Intl.NumberFormat('en', { maximumSignificantDigits: 4, useGrouping: false })
@@ -12,8 +12,6 @@ const indicatorNumber = new Intl.NumberFormat('en', { maximumSignificantDigits: 
  */
 export function createIndicatorPane(chart: IChartApi, hiddenDmiLines: ReadonlySet<KlineDmiLine>) {
   const pane = chart.addPane(true)
-  // 副图默认约占绘图区的 22%，把更多空间留给主图，仍可拖动分隔线调整。
-  chart.panes()[0]?.setStretchFactor(3.5)
   pane.setStretchFactor(1)
   pane.priceScale('right').applyOptions({ scaleMargins: { top: 0.18, bottom: 0.12 } })
   let series: (ISeriesApi<'Line'> | ISeriesApi<'Histogram'>)[] = []
@@ -82,5 +80,48 @@ export function createIndicatorPane(chart: IChartApi, hiddenDmiLines: ReadonlySe
     })
   }
 
-  return { pane, update, setHiddenDmiLines }
+  /** 先移除系列再销毁分区，确保共享时间轴也清理对应的系列数据。 */
+  function remove() {
+    series.forEach(item => chart.removeSeries(item))
+    chart.removePane(pane.paneIndex())
+  }
+
+  return { pane, update, setHiddenDmiLines, remove }
+}
+
+/** 按选择顺序管理独立坐标轴；增删指标时保留其余副图及用户调整的高度。 */
+export function createIndicatorPanes(chart: IChartApi, hiddenDmiLines: ReadonlySet<KlineDmiLine>) {
+  const panes = new Map<KlineIndicator, ReturnType<typeof createIndicatorPane>>()
+  // 即使展示三个副图，也给主图留出过半的绘图高度。
+  chart.panes()[0]?.setStretchFactor(4.5)
+
+  /** 同步当前选择与行情；只有分区增删时才通知调用方重新绑定布局观察器。 */
+  function update(indicators: readonly KlineIndicator[], bars: SimpleKLineData[], timeframe: KlineWorkspacePeriod) {
+    const selected = new Set([...new Set(indicators)].slice(0, MAX_KLINE_INDICATORS))
+    let layoutChanged = false
+    for (const [indicator, entry] of panes) {
+      if (selected.has(indicator)) continue
+      entry.remove()
+      panes.delete(indicator)
+      layoutChanged = true
+    }
+    for (const indicator of selected) {
+      let entry = panes.get(indicator)
+      if (!entry) {
+        entry = createIndicatorPane(chart, hiddenDmiLines)
+        panes.set(indicator, entry)
+        layoutChanged = true
+      }
+      entry.update(indicator, bars, timeframe)
+    }
+    return layoutChanged
+  }
+
+  /** DMI 隐藏设置在移除该副图期间也要保留，以便下次选中时恢复。 */
+  function setHiddenDmiLines(hidden: ReadonlySet<KlineDmiLine>) {
+    hiddenDmiLines = hidden
+    panes.get('DMI')?.setHiddenDmiLines(hidden)
+  }
+
+  return { panes, update, setHiddenDmiLines }
 }
