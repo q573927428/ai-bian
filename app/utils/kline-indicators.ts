@@ -18,7 +18,7 @@ export const KLINE_DMI_LINES = [
 export type KlineDmiLine = typeof KLINE_DMI_LINES[number]['label']
 
 export const MAX_KLINE_INDICATORS = 3
-export const DEFAULT_KLINE_INDICATORS = ['DMI', 'MACD'] as const satisfies readonly KlineIndicator[]
+export const DEFAULT_KLINE_INDICATORS = ['DELTA', 'DMI', 'MACD'] as const satisfies readonly KlineIndicator[]
 
 /** 按选中顺序排列副图；满额后必须先取消一项，不自动替换已选指标。 */
 export function toggleKlineIndicator(selected: readonly KlineIndicator[], indicator: KlineIndicator): readonly KlineIndicator[] {
