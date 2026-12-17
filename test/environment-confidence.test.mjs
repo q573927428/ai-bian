@@ -192,9 +192,9 @@ test('多空九种强弱组合及互补评分完整覆盖，持平不丢失原�
       assert.equal(periodSupport(trend, sign), scores[i][j])
       assert.equal(periodSupport(trend, -sign), 100 - scores[i][j])
       const context = buildEnvironmentContext(all(trend), breadth(), 'BTCUSDT')
-      assert.equal(context.version, 'environment-v6')
+      assert.equal(context.version, 'environment-v7')
       assert.equal(sign > 0 ? context.long.structure : context.short.structure, scores[i][j])
-      assert.equal(context.long.confidence, Math.round(48 + context.long.structure * 0.4))
+      assert.equal(context.long.confidence, Math.round(56.5 + context.long.structure * 0.3))
       assert.ok(formatEnvironmentConfidence(context).includes(`5m ${trend}`))
     }
   }
@@ -225,8 +225,8 @@ test('共享分类保留趋势延续、短线回调、承接和数据不足', ()
 
 test('固定权重给出多空分数，持平排名中性且不按K线进度扣分', () => {
   const context = buildEnvironmentContext(all('多头增强'), breadth(), 'BTC/USDT')
-  assert.equal(context.long.confidence, 88)
-  assert.equal(context.short.confidence, 7)
+  assert.equal(context.long.confidence, 87)
+  assert.equal(context.short.confidence, 9)
   assert.equal(context.long.coverage, 100)
   const flat = breadth()
   for (const stats of Object.values(flat.periods)) {
@@ -299,7 +299,7 @@ test('市场仍按五窗口加权，日线相对强弱只取24h且反向触发�
   const result = buildEnvironmentContext(all('多头增强'), snapshot, 'BTCUSDT', '1d')
   assert.equal(result.long.market, 64.6875)
   assert.equal(result.long.relativeStrength, 15)
-  assert.equal(result.long.confidence, 56)
+  assert.equal(result.long.confidence, 47)
   assert.equal(result.long.coverage, 97)
   for (const [period, weight] of [['5m', 10], ['15m', 20], ['1h', 30], ['4h', 25], ['24h', 15]]) {
     const sample = breadth()
@@ -344,7 +344,7 @@ test('相对强弱按ATR调整后的表现排名，低波动标的不再因原�
   assert.equal(result.long.available, false)
 })
 
-test('SOXL快照使用50起点和30/40/30权重后置信度为69，名次和原排名分不变且社区重算不二次收缩', () => {
+test('SOXL快照使用50起点和30/30/40权重后置信度为70，名次和原排名分不变且社区重算不二次收缩', () => {
   const snapshot = breadth()
   const counts = [[19, 59, 3, -0.11], [11, 69, 1, -0.28], [19, 62, 0, -0.31], [12, 66, 3, -0.76], [44, 37, 0, 0.26]]
   for (const [i, window] of ['5m', '15m', '1h', '4h', '24h'].entries()) {
@@ -369,10 +369,10 @@ test('SOXL快照使用50起点和30/40/30权重后置信度为69，名次和原�
   const { indicators, now } = communityFixture({ squareHeatBullishCount: 2, squareHeatBearishCount: 0, squareHeatPostCount: 7 })
   const result = applyCommunityConfidence(context, indicators, now)
   assert.equal(result.short.communityAdjustment.adjustment, -1)
-  assert.equal(result.short.confidence, 69)
-  assert.equal(applyCommunityConfidence(result, indicators, now).short.confidence, 69)
+  assert.equal(result.short.confidence, 70)
+  assert.equal(applyCommunityConfidence(result, indicators, now).short.confidence, 70)
   assert.equal(result.short.relativeStrength, 80.625)
-  assert.match(formatEnvironmentConfidence(result), /相对强弱80\.63×30%/)
+  assert.match(formatEnvironmentConfidence(result), /相对强弱80\.63×40%/)
 })
 
 test('相对强弱只取主周期排名，五主周期独立得分且日线映射滚动24h', async () => {
@@ -388,7 +388,7 @@ test('相对强弱只取主周期排名，五主周期独立得分且日线映�
     assert.equal(result.long.relativeStrength, 15 + i * 17.5)
     assert.equal(result.short.relativeStrength, 85 - i * 17.5)
     assert.equal(result.long.relativeStrength + result.short.relativeStrength, 100)
-    assert.equal(result.long.confidence, [67, 72, 78, 83, 88][i])
+    assert.equal(result.long.confidence, [59, 66, 73, 80, 87][i])
     assert.equal(result.long.market, 75)
     assert.equal(result.long.structure, 100)
     assert.equal((await analyzerFixture().call(result)).confidence, result.long.confidence)
@@ -526,10 +526,10 @@ test('所有主周期取消同向奖励，广度扣分独立于五周期支持�
     assert.equal(result.short.structure, 40)
     assert.equal(result.long.adjacentBonus, undefined)
     assert.equal(result.short.marketBreadthAdjustment.adjustment, -5)
-    assert.equal(result.short.confidence, 23)
-    assert.equal(result.long.confidence, 72)
+    assert.equal(result.short.confidence, 21)
+    assert.equal(result.long.confidence, 75)
     assert.match(formatEnvironmentConfidence(result), /24h市场偏多，广度修正-5/)
-    assert.match(formatEnvironmentConfidence(result), /五周期支持60×40%/)
+    assert.match(formatEnvironmentConfidence(result), /五周期支持60×30%/)
   }
 })
 
@@ -539,7 +539,7 @@ test('广度扣分与社区修正合并后统一取整，重算不重复扣分�
   const base = buildEnvironmentContext(all('多头双减弱'), snapshot, 'BTCUSDT')
   const { indicators, now } = communityFixture()
   const result = applyCommunityConfidence(base, indicators, now)
-  const raw = base.long.market * .3 + base.long.structure * .4 + base.long.relativeStrength * .3
+  const raw = base.long.market * .3 + base.long.structure * .3 + base.long.relativeStrength * .4
   assert.equal(result.long.confidence, Math.round(raw - 8 + 2))
   assert.equal(result.long.communityAdjustment.baseConfidence, raw - 8)
   assert.equal(applyCommunityConfidence(result, indicators, now).long.confidence, result.long.confidence)
@@ -555,12 +555,12 @@ test('分析器按AI方向绑定正确分数，缺失时观望且不替换理由
   const fixture = analyzerFixture()
   const environment = buildEnvironmentContext(all('多头增强'), breadth(), 'BTCUSDT')
   const long = await fixture.call(environment)
-  assert.equal(long.confidence, 88)
+  assert.equal(long.confidence, 87)
   assert.equal(long.reasoning, '方向：LONG；置信度：72')
   fixture.respond({ direction: 'SHORT', confidence: 100 })
   const short = await fixture.call(environment)
   assert.equal(short.direction, 'SHORT')
-  assert.equal(short.confidence, 7)
+  assert.equal(short.confidence, 9)
   const missing = await fixture.call(undefined)
   assert.equal(missing.direction, 'IDLE')
   assert.equal(missing.confidence, 0)
@@ -568,25 +568,25 @@ test('分析器按AI方向绑定正确分数，缺失时观望且不替换理由
   fixture.respond({ direction: 'IDLE', confidence: 80, reasoning: '方向：IDLE；置信度：80' })
   const idle = await fixture.call(environment)
   assert.equal(idle.direction, 'IDLE')
-  assert.equal(idle.confidence, 7)
+  assert.equal(idle.confidence, 9)
   fixture.respond({ direction: 'BAD' })
   const invalid = await fixture.call(environment)
   assert.equal(invalid.direction, 'IDLE')
-  assert.equal(invalid.confidence, 7)
+  assert.equal(invalid.confidence, 9)
 })
 
 test('提示词展示多空三个分项与权重，缺失不伪装零分且最终分由程序确定', () => {
   const context = buildEnvironmentContext(all('多头增强'), breadth(), 'BTCUSDT')
   const prompt = formatEnvironmentConfidence(context)
-  assert.match(prompt, /LONG做多：置信度88分，环境明显支持/)
-  assert.match(prompt, /SHORT做空：置信度7分，环境明显反向/)
+  assert.match(prompt, /LONG做多：置信度87分，环境明显支持/)
+  assert.match(prompt, /SHORT做空：置信度9分，环境明显反向/)
   assert.ok(!prompt.includes('IDLE') && !prompt.includes('置信度记为0'))
-  assert.match(prompt, /LONG做多：[^\n]*。\n\t\t（分项：市场支持75×30% \+ 五周期支持100×40% \+ 相对强弱85×30%）/)
-  assert.match(prompt, /SHORT做空：[^\n]*。\n\t\t（分项：市场支持25×30% \+ 五周期支持0×40% \+ 相对强弱15×30%）/)
-  assert.ok(prompt.endsWith('相对强弱15×30%）'))
+  assert.match(prompt, /LONG做多：[^\n]*。\n\t（分项：市场支持75×30% \+ 五周期支持100×30% \+ 相对强弱85×40%）/)
+  assert.match(prompt, /SHORT做空：[^\n]*。\n\t（分项：市场支持25×30% \+ 五周期支持0×30% \+ 相对强弱15×40%）/)
+  assert.ok(prompt.endsWith('相对强弱15×40%）'))
   assert.ok(!prompt.includes('计算明细') && !prompt.includes('四舍五入'))
   const ranked = buildEnvironmentContext(all('多头增强'), breadth(), 'A')
-  assert.match(formatEnvironmentConfidence(ranked), /相对强弱77\.22×30%/)
+  assert.match(formatEnvironmentConfidence(ranked), /相对强弱77\.22×40%/)
   assert.ok(!prompt.includes('{') && !prompt.includes('available') && !prompt.includes('analysisDirection'))
   assert.match(formatEnvironmentConfidence(), /暂无可用分数/)
   assert.ok(!formatEnvironmentConfidence().includes('置信度记为0'))

@@ -71,7 +71,7 @@ export interface EnvironmentAssessment {
 
 /** 本次请求固定快照，包含双方向评分，防止 AI 自由调整分数。 */
 export interface EnvironmentContext {
-  version: 'environment-v1' | 'environment-v2' | 'environment-v3' | 'environment-v4' | 'environment-v5' | 'environment-v6'
+  version: 'environment-v1' | 'environment-v2' | 'environment-v3' | 'environment-v4' | 'environment-v5' | 'environment-v6' | 'environment-v7'
   /** 记录本次比较的资产组和已选同类样本数，便于复盘小样本与缺失问题。 */
   marketScope?: { category: BreadthAssetCategory; selectedCount: number }
   /** 计算该置信度时使用的策略或看板主周期；历史档案允许缺失。 */
@@ -99,7 +99,7 @@ export function formatEnvironmentConfidence(context?: EnvironmentContext): strin
     ? `（24h市场${assessment.marketBreadthAdjustment.state}，广度修正${score(assessment.marketBreadthAdjustment.adjustment)}）`
     : ''
   const direction = (name: string, assessment: EnvironmentAssessment) => assessment.available
-    ? `${name}：置信度${assessment.confidence}分，${describeEnvironmentConfidence(assessment.confidence!)}${breadth(assessment)}${community(assessment)}。\n\t（分项：市场支持${score(assessment.market)}×30% + 五周期支持${score(assessment.structure)}×40% + 相对强弱${score(assessment.relativeStrength)}×30%）`
+    ? `${name}：置信度${assessment.confidence}分，${describeEnvironmentConfidence(assessment.confidence!)}${breadth(assessment)}${community(assessment)}。\n\t（分项：市场支持${score(assessment.market)}×30% + 五周期支持${score(assessment.structure)}×30% + 相对强弱${score(assessment.relativeStrength)}×40%）`
     : `${name}：暂无可用分数，环境数据不足。市场支持：${score(assessment.market)}；五周期方向支持：${score(assessment.structure)}；相对强弱：${score(assessment.relativeStrength)}。`
   return [
     ...(context.marketScope ? [`市场比较范围：${BREADTH_CATEGORY_LABELS[context.marketScope.category]}，已选同类${context.marketScope.selectedCount}个交易对。`] : []),
@@ -142,7 +142,7 @@ export function applyCommunityConfidence(
   const adjust = (assessment: EnvironmentAssessment, side: number): EnvironmentAssessment => {
     // 使用环境三个原始分项，只在社区修正后统一取整；无效社区数据保持旧置信度。
     // 从未取整分项复算并保留广度扣分，防止启用社区情绪后覆盖市场风险修正。
-    const base = assessment.available ? assessment.market! * 0.3 + assessment.structure! * 0.4 + assessment.relativeStrength! * 0.3
+    const base = assessment.available ? assessment.market! * 0.3 + assessment.structure! * 0.3 + assessment.relativeStrength! * 0.4
       + (assessment.marketBreadthAdjustment?.adjustment ?? 0) : null
     const adjustment = assessment.available ? delta * side : 0
     const confidence = base === null ? assessment.confidence : Math.round(Math.max(0, Math.min(100, base + adjustment)))
@@ -308,7 +308,7 @@ export function assessEnvironment(
     ? Math.round(windows.reduce((sum, window, index) => sum + breadth.periods[window].validCount / breadth.selectedCount * weights[index]!, 0)) : 0
   return {
     available, confidence: available ? Math.round(Math.max(0, Math.min(100,
-      market! * 0.3 + structure! * 0.4 + relativeStrength! * 0.3 + breadthAdjustment!.adjustment))) : null,
+      market! * 0.3 + structure! * 0.3 + relativeStrength! * 0.4 + breadthAdjustment!.adjustment))) : null,
     market, structure, relativeStrength, marketBreadthAdjustment: breadthAdjustment ?? undefined, coverage
   }
 }
@@ -318,7 +318,7 @@ export function buildEnvironmentContext(periods: PeriodSignals, breadth: MarketB
   const now = Date.now()
   const scoped = selectBreadthForSymbol(breadth, symbol)
   return {
-    version: 'environment-v6', mainTimeframe, periods, structure: classifyTrendStructure(periods),
+    version: 'environment-v7', mainTimeframe, periods, structure: classifyTrendStructure(periods),
     marketScope: { category: scoped?.assetCategory ?? 'unknown', selectedCount: scoped?.selectedCount ?? 0 },
     long: assessEnvironment(periods, scoped, symbol, 1, now, mainTimeframe),
     short: assessEnvironment(periods, scoped, symbol, -1, now, mainTimeframe)

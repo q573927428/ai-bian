@@ -130,8 +130,8 @@ const sides = computed(() => [
 ])
 const factors = [
   { key: 'market', label: '市场支持', weight: 30 },
-  { key: 'structure', label: '五周期支持', weight: 40 },
-  { key: 'relativeStrength', label: '相对强弱', weight: 30 }
+  { key: 'structure', label: '五周期支持', weight: 30 },
+  { key: 'relativeStrength', label: '相对强弱', weight: 40 }
 ] as const
 const trends = computed(() => TREND_PERIODS.map(period => ({ period, ...periodTrendDisplay(props.context?.periods[period]) })))
 // 计数一致时合并到表尾；有任何窗口缺失差异时保留逐行计数，不能掩盖缺数。
