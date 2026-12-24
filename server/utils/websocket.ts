@@ -21,14 +21,18 @@ const BINANCE_WS_ENDPOINTS = {
   spotTestnet: 'wss://testnet.binance.vision/ws'
 }
 
+// 在页面的 120 秒过期保护生效前，给断开、重连和恢复订阅留出时间。
+const STREAM_TIMEOUT_MS = 60_000
+
 // 默认配置
 const DEFAULT_CONFIG: WebSocketConfig = {
   reconnectInterval: 5000,
   maxReconnectAttempts: 10,
-  pingInterval: 30000,
+  pingInterval: 15000,
   timeout: 10000
 }
 
+/** 管理币安行情连接、订阅和断流恢复，所有重连共用同一条调度路径。 */
 export class BinanceWebSocketService {
   private ws: WebSocket | null = null
   private config: WebSocketConfig
@@ -36,6 +40,7 @@ export class BinanceWebSocketService {
   private reconnectTimer: NodeJS.Timeout | null = null
   private reconnectNotBefore = 0
   private pingTimer: NodeJS.Timeout | null = null
+  private priceWatchStartedAt = 0
   private connectPromise: Promise<void> | null = null
   private manuallyDisconnected = false
   private requestId = 0
@@ -118,7 +123,11 @@ export class BinanceWebSocketService {
           this.updateStatus(WebSocketStatus.CONNECTED)
           this.reconnectNotBefore = 0
           this.state.reconnectAttempts = 0
-          this.startPingTimer()
+          // 每次重连都从新连接开始计时，旧连接的时间不能导致刚恢复就再次断开。
+          this.state.lastActivity = Date.now()
+          this.priceWatchStartedAt = this.state.lastActivity
+          this.state.lastTickerAt = undefined
+          this.startPingTimer(socket)
           this.resubscribeExistingStreams()
           this.emitEvent({ type: 'status', data: 'connected', timestamp: Date.now() })
           resolve()
@@ -229,6 +238,12 @@ export class BinanceWebSocketService {
     
     if (newSymbols.length === 0) {
       return
+    }
+
+    // 允许连接先空闲再订阅；增量添加交易对不能覆盖已有行情的失活时间。
+    if (this.state.connectedSymbols.length === 0) {
+      this.priceWatchStartedAt = Date.now()
+      this.state.lastTickerAt = undefined
     }
 
     // 更新状态和映射
@@ -347,6 +362,7 @@ export class BinanceWebSocketService {
     this.state.subscriptions.symbols = this.state.subscriptions.symbols.filter(
       symbol => !symbols.includes(symbol)
     )
+    if (this.state.connectedSymbols.length === 0) this.state.lastTickerAt = undefined
     this.scheduleSubscriptionFlush()
     
   }
@@ -480,6 +496,17 @@ export class BinanceWebSocketService {
       volume24h: data.q !== undefined ? parseFloat(data.q) : undefined
     }
 
+    // 心跳、订阅确认和重放的旧报价不能掩盖断流，也不能用接收时间替代交易所时间。
+    const now = Date.now()
+    if (!Number.isFinite(priceData.price) || priceData.price <= 0 || !Number.isFinite(priceData.timestamp)
+      || priceData.timestamp < now - 120_000 || priceData.timestamp > now + 60_000) return
+    // 只比较同一交易对的事件时间，防止重连后补到的乱序报价覆盖更新的价格。
+    const cached = this.priceCache.get(originalSymbol)
+    if (cached && priceData.timestamp < cached.timestamp) return
+    if (this.state.connectedSymbols.includes(originalSymbol)) {
+      this.state.lastTickerAt = Math.max(this.state.lastTickerAt ?? 0, priceData.timestamp)
+    }
+
     // 更新缓存
     this.priceCache.set(originalSymbol, priceData)
 
@@ -571,25 +598,25 @@ export class BinanceWebSocketService {
     })
   }
 
-  /**
-   * 发送ping消息（币安WebSocket不需要客户端主动发送ping）
-   * 保留此方法但改为空实现，因为币安服务器会主动发送ping
-   */
-  private sendPing(): void {
-    // 币安WebSocket服务器会主动发送ping，客户端只需要响应pong即可
-    // 不需要主动发送ping消息，避免触发"missing field 'method'"错误
-    // if (this.ws && this.state.status === WebSocketStatus.CONNECTED) {
-    //   this.ws.send(JSON.stringify({ ping: Date.now() }))
-    // }
-  }
-
-  /**
-   * 开始心跳定时器
-   */
-  private startPingTimer(): void {
+  /** 传输层和价格流独立检测；单个冷门标的没有成交不应中断其他交易对。 */
+  private startPingTimer(socket: WebSocket): void {
     this.stopPingTimer()
     this.pingTimer = setInterval(() => {
-      this.sendPing()
+      if (this.manuallyDisconnected || this.ws !== socket || socket.readyState !== WebSocket.OPEN) return
+      const now = Date.now()
+      const idleMs = now - this.state.lastActivity
+      const tickerIdleMs = now - Math.max(this.priceWatchStartedAt, this.state.lastTickerAt ?? 0)
+      const symbols = this.state.connectedSymbols.length
+      if (idleMs >= STREAM_TIMEOUT_MS || (symbols > 0 && tickerIdleMs >= STREAM_TIMEOUT_MS)) {
+        const reason = idleMs >= STREAM_TIMEOUT_MS ? '连接无响应' : '价格流停更'
+        console.warn(`[WebSocket] ${reason}，终止连接并重连：订阅=${symbols}，连接空闲=${idleMs}ms，行情延迟=${tickerIdleMs}ms`)
+        // 半开连接不能等待关闭握手；由 onclose 统一清理并按原有退避策略恢复订阅。
+        this.stopPingTimer()
+        socket.terminate()
+        return
+      }
+      // 使用协议控制帧，不发送币安不支持的 JSON ping，也不把发送动作记为活跃。
+      socket.ping()
     }, this.config.pingInterval)
   }
 

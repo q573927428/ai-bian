@@ -82,5 +82,7 @@ export interface WebSocketClientState {
   connectedSymbols: string[]
   subscriptions: SubscriptionOptions
   lastActivity: number
+  /** 当前价格订阅收到的最新交易所事件时间（毫秒），心跳和订阅确认不计入。 */
+  lastTickerAt?: number
   reconnectAttempts: number
 }

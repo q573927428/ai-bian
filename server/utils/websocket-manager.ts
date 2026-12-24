@@ -16,7 +16,7 @@ export class WebSocketManager {
     this.wsService = new BinanceWebSocketService({
       reconnectInterval: 3000,
       maxReconnectAttempts: 5,
-      pingInterval: 25000,
+      pingInterval: 15000,
       timeout: 8000
     })
 

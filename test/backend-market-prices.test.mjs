@@ -33,11 +33,114 @@ test('ticker 广播传递真实 24h 涨跌额并区分缺失和零', () => {
   const data = []
   ws.on('price', event => data.push(event.data))
 
-  ws.handleTickerMessage({ s: 'BTCUSDT', c: '57860.2', p: '-4359.7', P: '-7.007' })
-  ws.handleTickerMessage({ s: 'BTCUSDT', c: '57860.2', p: '0', P: '0' })
-  ws.handleTickerMessage({ s: 'BTCUSDT', c: '57860.2' })
+  const ticker = { s: 'BTCUSDT', c: '57860.2', E: Date.now() }
+  ws.handleTickerMessage({ ...ticker, p: '-4359.7', P: '-7.007' })
+  ws.handleTickerMessage({ ...ticker, p: '0', P: '0' })
+  ws.handleTickerMessage(ticker)
   assert.deepEqual(data.map(price => price.change24hAmount), [-4359.7, 0, undefined])
   assert.equal(data[0].change24hPercent, -7.007)
+})
+
+/** 使用虚拟时间和离线连接模拟静默断流，不接触真实行情或交易账户。 */
+async function streamFixture(t) {
+  const clock = t.mock.timers
+  clock.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 1_800_000_000_000 })
+  const sockets = []
+  /** 记录协议心跳和订阅包，由用例决定是否响应。 */
+  class FakeSocket {
+    static OPEN = 1
+    readyState = 0
+    sent = []
+    pings = 0
+    terminated = 0
+    constructor() { sockets.push(this) }
+    on(name, handler) { this[name + 'Handler'] = handler }
+    open() { this.readyState = FakeSocket.OPEN; this.onopen() }
+    send(message) { this.sent.push(JSON.parse(message)) }
+    ping() { this.pings++ }
+    ticker(E = Date.now(), c = '100') {
+      this.onmessage({ data: JSON.stringify({ e: '24hrTicker', s: 'BTCUSDT', c, E }) })
+    }
+    close() { this.readyState = 3; this.onclose({ code: 1000 }) }
+    terminate() { this.terminated++; this.close() }
+  }
+  const { BinanceWebSocketService } = loadModule('../server/utils/websocket.ts', {
+    '../../types/websocket': { WebSocketStatus },
+    ws: { __esModule: true, default: FakeSocket }
+  }, { Date, setTimeout, clearTimeout, setInterval, clearInterval })
+  const service = new BinanceWebSocketService({ reconnectInterval: 3000 })
+  const connected = service.connect()
+  sockets[0].open()
+  await connected
+  return { clock, sockets, service, socket: sockets[0] }
+}
+
+test('连接无响应时只重连一次，恢复有效订阅并忽略旧连接的迟到事件', async t => {
+  const { clock, sockets, socket, service } = await streamFixture(t)
+  service.subscribePrices(['BTCUSDT', 'ETHUSDT', 'SOLUSDT'])
+  service.unsubscribe(['SOLUSDT'])
+  socket.ticker()
+  clock.tick(15_000)
+  assert.equal(socket.pings, 1)
+  clock.tick(44_999)
+  assert.equal(socket.terminated, 0)
+  clock.tick(1)
+  assert.equal(socket.terminated, 1)
+  assert.equal(service.getState().status, WebSocketStatus.DISCONNECTED)
+  clock.tick(2999)
+  assert.equal(sockets.length, 1)
+  clock.tick(1)
+  assert.equal(sockets.length, 2)
+  const next = sockets[1]
+  next.open()
+  socket.ticker()
+  socket.close()
+  assert.equal(service.getState().lastTickerAt, undefined)
+  assert.equal(service.getState().status, WebSocketStatus.CONNECTED)
+  clock.tick(15_000)
+  assert.equal(next.terminated, 0)
+  assert.deepEqual(next.sent.map(m => m.params), [['btcusdt@ticker', 'ethusdt@ticker']])
+  next.ticker(Date.now(), '102')
+  next.ticker(Date.now() - 5000, '101')
+  assert.equal(service.getPrice('BTCUSDT').price, 102)
+  assert.equal(service.getState().lastTickerAt, Date.now())
+  service.disconnect()
+  clock.tick(120_000)
+  assert.equal(sockets.length, 2)
+})
+
+test('持续收到心跳、过期报价和无效价格也不能掩盖整条价格流停更', async t => {
+  const { clock, socket, service } = await streamFixture(t)
+  service.subscribePrices(['BTCUSDT'])
+  socket.ticker()
+  for (let i = 0; i < 4; i++) {
+    clock.tick(14_000)
+    socket.pongHandler()
+    socket.ticker(Date.now() - 99_947_000, '1')
+    socket.ticker(Date.now(), '0')
+    clock.tick(1000)
+  }
+  assert.equal(socket.terminated, 1)
+  assert.equal(service.getPrice('BTCUSDT').price, 100)
+  service.disconnect()
+  clock.tick(3000)
+  assert.equal(service.getState().status, WebSocketStatus.DISCONNECTED)
+})
+
+test('空订阅、延迟首次订阅及少数交易对无成交时不误断健康连接', async t => {
+  const { clock, socket, service } = await streamFixture(t)
+  for (let i = 0; i < 5; i++) {
+    socket.pongHandler()
+    clock.tick(15_000)
+  }
+  service.subscribePrices(['BTCUSDT', 'ETHUSDT'])
+  clock.tick(15_000)
+  for (let i = 0; i < 6; i++) {
+    socket.ticker()
+    clock.tick(15_000)
+  }
+  assert.equal(socket.terminated, 0)
+  service.disconnect()
 })
 
 /** 模拟可控的 WS 状态、事件时间和 REST 补充价格。 */
