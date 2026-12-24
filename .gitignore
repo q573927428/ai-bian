@@ -37,5 +37,9 @@ logs
 # data 目录（运行时数据，不纳入版本控制）
 data/
 
+# 本地回测批次（yyyyMMdd-HHmmss）和本次复盘记录，保留常规测试与其他项目文档
+/test/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]/
+/docs/plans/2026-12-24-trade-drawdown-review.md
+
 # node-compile-cache
 node-compile-cache/
